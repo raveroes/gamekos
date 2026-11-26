@@ -1,13 +1,15 @@
 // ─── GameKos – Zustand Store (Game Engine) ─────────────────────────
 import { create } from 'zustand';
 import type {
-  GameState, Room, Furniture, TimeSpeed,
-  LogEntry, MonthlySummary, InvestmentHolding,
+  GameState, Room, RoomType, Furniture, FurnitureSlot, TimeSpeed,
+  LogEntry, MonthlySummary, InvestmentHolding, InvestmentId,
+  LandParcelId, FacilityId, OrnamentId, AdChannelId, TenantApplicant,
 } from '../types/game';
 import { CURRENT_SCHEMA_VERSION, migrateSaveState } from '../types/game';
 import {
-  ROOM_CATALOG, FACILITY_CATALOG, INVESTMENT_CATALOG,
-  BASE_MONTHLY_OPEX, CONDITION_DECAY_PER_MONTH,
+  ROOM_CATALOG, FURNITURE_CATALOG, FACILITY_CATALOG, LAND_CATALOG,
+  ORNAMENT_CATALOG, INVESTMENT_CATALOG, AD_CHANNELS,
+  BASE_MONTHLY_OPEX, CONDITION_DECAY_PER_MONTH, ROOM_REPAIR_COST_PER_POINT,
   MAX_OFFLINE_MS, OFFLINE_MS_PER_DAY, EVENT_CHANCE_PER_DAY,
   RANDOM_EVENTS, TIME_SPEED_MS,
 } from '../data/catalog';
@@ -50,6 +52,27 @@ function makeStarterRoom(index: number, furnished: boolean): Room {
       ? [{ id: uid(), name: 'Budi', satisfaction: 70, isCouple: false }]
       : [],
     buildCost: ROOM_CATALOG.reguler.buildCost,
+  };
+}
+
+const APPLICANT_NAMES = [
+  'Andi', 'Siti', 'Rizky', 'Putri', 'Dimas', 'Nadia', 'Fajar', 'Laras', 'Bagas', 'Tari',
+];
+
+function makeApplicant(reputation: number): TenantApplicant {
+  const name = APPLICANT_NAMES[Math.floor(Math.random() * APPLICANT_NAMES.length)];
+  const isCouple = Math.random() < 0.25;
+  const roll = Math.random() + reputation / 250;
+  const preferredType: RoomType =
+    roll > 1.05 ? 'apartemen' : roll > 0.85 ? 'premium' : roll > 0.6 ? 'vip' : 'reguler';
+  const baseBudget = ROOM_CATALOG[preferredType].baseRent;
+  const budget = Math.round(baseBudget * (1 + Math.random() * 0.25) * (isCouple ? 1.3 : 1));
+  return {
+    id: `app-${uid()}`,
+    name: isCouple ? `${name} & Pasangan` : name,
+    isCouple,
+    budget,
+    preferredType,
   };
 }
 
@@ -108,6 +131,11 @@ function createInitialState(): GameState {
     activeEvent: null,
     eventLog: [],
     lastMonthSummary: null,
+    activeAds: [],
+    tenantQueue: [
+      { id: 'app-start-1', name: 'Rina', isCouple: false, budget: 950_000, preferredType: 'reguler' },
+      { id: 'app-start-2', name: 'Doni & Sari', isCouple: true, budget: 1_800_000, preferredType: 'vip' },
+    ],
     settings: { devModeEnabled: false, soundEnabled: false },
   };
 }
@@ -139,6 +167,37 @@ interface GameActions {
   // ── Settings ──────────────────────────────────────────────────
   toggleDevMode: () => void;
   toggleSound: () => void;
+
+  // ── Room & Tenant Management ──────────────────────────────────
+  upgradeFurniture: (roomId: string, slot: FurnitureSlot) => boolean;
+  setRoomRentMultiplier: (roomId: string, multiplier: number) => void;
+  repairRoom: (roomId: string) => boolean;
+  chatTenant: (roomId: string) => void;
+  warnTenant: (roomId: string) => void;
+  evictTenant: (roomId: string) => void;
+  moveTenant: (fromRoomId: string, toRoomId?: string) => boolean;
+
+  // ── Build, Marketing & Finance ────────────────────────────────
+  buyLandParcel: (parcelId: LandParcelId) => boolean;
+  buildRoom: (floor: number, type: RoomType) => boolean;
+  buildFacility: (facilityId: FacilityId) => boolean;
+  buildOrnament: (ornamentId: OrnamentId) => boolean;
+  activateAd: (adId: AdChannelId) => boolean;
+  assignApplicantToRoom: (applicantId: string, roomId: string) => boolean;
+  takeLoan: (principal: number, months: number) => boolean;
+  repayLoan: (loanId: string) => boolean;
+
+  // ── Investments ───────────────────────────────────────────────
+  buyInvestment: (id: InvestmentId, units: number) => boolean;
+  sellInvestment: (id: InvestmentId, units: number) => boolean;
+
+  // ── Dev / Admin ───────────────────────────────────────────────
+  devInjectCash: (amount: number) => void;
+  devSkipDays: (days: number) => void;
+  devJumpToMonthEnd: () => void;
+  devMaxAllRoomsAndFacilities: () => void;
+  devTriggerViral: () => void;
+  devShiftMarketPrices: (pctDelta: number) => void;
 
   // ── Helpers ───────────────────────────────────────────────────
   addLog: (message: string, type: LogEntry['type']) => void;
@@ -210,6 +269,23 @@ export const useGameStore = create<GameStore>((set, get) => ({
         const history = [...inv.history.slice(1), newPrice];
         return { ...inv, currentPrice: newPrice, history };
       });
+
+      // ── Marketing ads & applicant arrivals ─────────────────
+      const ads = current.activeAds ?? [];
+      if (ads.length > 0) {
+        const totalChance = Math.min(
+          0.95,
+          ads.reduce((sum, ad) => sum + (AD_CHANNELS[ad.id]?.arrivalChancePerDay ?? 0), 0),
+        );
+        if ((current.tenantQueue?.length ?? 0) < 6 && Math.random() < totalChance) {
+          current.tenantQueue = [...(current.tenantQueue ?? []), makeApplicant(current.reputation)];
+        }
+        current.activeAds = ads
+          .map(ad => ({ ...ad, daysRemaining: ad.daysRemaining - 1 }))
+          .filter(ad => ad.daysRemaining > 0);
+      } else if ((current.tenantQueue?.length ?? 0) < 2 && Math.random() < 0.08 + current.reputation / 1000) {
+        current.tenantQueue = [...(current.tenantQueue ?? []), makeApplicant(current.reputation)];
+      }
     }
 
     current.lastTickTimestamp = now - (elapsed % msPerDay); // preserve remainder
@@ -347,12 +423,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const {
       schemaVersion, cash, reputation, totalGameDays, currentDay, currentMonth,
       timeSpeed, lastTickTimestamp, landParcels, rooms, facilities, ornaments,
-      investments, loans, activeEvent, eventLog, lastMonthSummary, settings,
+      investments, loans, activeEvent, eventLog, lastMonthSummary,
+      activeAds, tenantQueue, settings,
     } = s;
     return {
       schemaVersion, cash, reputation, totalGameDays, currentDay, currentMonth,
       timeSpeed, lastTickTimestamp, landParcels, rooms, facilities, ornaments,
-      investments, loans, activeEvent, eventLog, lastMonthSummary, settings,
+      investments, loans, activeEvent, eventLog, lastMonthSummary,
+      activeAds, tenantQueue, settings,
     };
   },
 
@@ -361,6 +439,559 @@ export const useGameStore = create<GameStore>((set, get) => ({
   // ── Settings ──────────────────────────────────────────────────
   toggleDevMode: () => set(s => ({ settings: { ...s.settings, devModeEnabled: !s.settings.devModeEnabled } })),
   toggleSound: () => set(s => ({ settings: { ...s.settings, soundEnabled: !s.settings.soundEnabled } })),
+
+  // ── Room & Tenant Management ──────────────────────────────────
+  upgradeFurniture: (roomId, slot) => {
+    const state = get();
+    const room = state.rooms.find(r => r.id === roomId);
+    if (!room) return false;
+    const furn = room.furniture.find(f => f.slot === slot);
+    if (!furn || furn.level >= 7) return false;
+
+    const cost = FURNITURE_CATALOG[slot].upgradeCosts[furn.level];
+    if (typeof cost !== 'number' || state.cash < cost) return false;
+
+    const nextLevel = furn.level + 1;
+    set(s => ({
+      cash: s.cash - cost,
+      rooms: s.rooms.map(r =>
+        r.id === roomId
+          ? {
+              ...r,
+              furniture: r.furniture.map(f =>
+                f.slot === slot ? { ...f, level: nextLevel } : f,
+              ),
+            }
+          : r,
+      ),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `🛋️ ${FURNITURE_CATALOG[slot].label} di kamar Lt.${room.floor} naik ke Lv.${nextLevel} (-Rp ${cost.toLocaleString('id-ID')})`,
+          type: 'expense',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+    return true;
+  },
+
+  setRoomRentMultiplier: (roomId, multiplier) => {
+    const clamped = Math.round(Math.max(0.8, Math.min(1.0, multiplier)) * 100) / 100;
+    set(s => ({
+      rooms: s.rooms.map(r =>
+        r.id === roomId ? { ...r, customRentMultiplier: clamped } : r,
+      ),
+    }));
+  },
+
+  repairRoom: (roomId) => {
+    const state = get();
+    const room = state.rooms.find(r => r.id === roomId);
+    if (!room) return false;
+    const missing = Math.max(0, 100 - room.condition);
+    if (missing <= 0) return false;
+
+    const cost = missing * ROOM_REPAIR_COST_PER_POINT;
+    if (state.cash < cost) return false;
+
+    set(s => ({
+      cash: s.cash - cost,
+      rooms: s.rooms.map(r =>
+        r.id === roomId ? { ...r, condition: 100 } : r,
+      ),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `🛠️ Perawatan kamar Lt.${room.floor} selesai (Kondisi 100%, -Rp ${cost.toLocaleString('id-ID')})`,
+          type: 'expense',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+    return true;
+  },
+
+  chatTenant: (roomId) => {
+    const state = get();
+    const room = state.rooms.find(r => r.id === roomId);
+    if (!room || room.tenants.length === 0) return;
+
+    set(s => ({
+      rooms: s.rooms.map(r =>
+        r.id === roomId
+          ? {
+              ...r,
+              tenants: r.tenants.map(t => ({
+                ...t,
+                satisfaction: Math.min(100, t.satisfaction + 5),
+              })),
+            }
+          : r,
+      ),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `💬 Mengobrol ramah dengan penghuni kamar Lt.${room.floor} (Kepuasan +5).`,
+          type: 'info',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+  },
+
+  warnTenant: (roomId) => {
+    const state = get();
+    const room = state.rooms.find(r => r.id === roomId);
+    if (!room || room.tenants.length === 0) return;
+
+    set(s => ({
+      rooms: s.rooms.map(r =>
+        r.id === roomId
+          ? {
+              ...r,
+              tenants: r.tenants.map(t => ({
+                ...t,
+                satisfaction: Math.max(0, t.satisfaction - 5),
+              })),
+            }
+          : r,
+      ),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `⚠️ Memberi teguran ke penghuni kamar Lt.${room.floor}.`,
+          type: 'warning',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+  },
+
+  evictTenant: (roomId) => {
+    const state = get();
+    const room = state.rooms.find(r => r.id === roomId);
+    if (!room || room.tenants.length === 0) return;
+
+    const names = room.tenants.map(t => t.name).join(' & ');
+    set(s => ({
+      reputation: Math.max(0, s.reputation - 2),
+      rooms: s.rooms.map(r =>
+        r.id === roomId ? { ...r, tenants: [] } : r,
+      ),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `🚪 Penghuni (${names}) keluar dari kamar Lt.${room.floor} (Reputasi -2).`,
+          type: 'warning',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+  },
+
+  moveTenant: (fromRoomId, toRoomId) => {
+    const state = get();
+    const source = state.rooms.find(r => r.id === fromRoomId);
+    if (!source || source.tenants.length === 0) return false;
+
+    const target = toRoomId
+      ? state.rooms.find(r => r.id === toRoomId && r.tenants.length === 0)
+      : state.rooms.find(r => r.id !== fromRoomId && r.tenants.length === 0);
+
+    if (!target) return false;
+
+    const movingTenants = source.tenants;
+    set(s => ({
+      rooms: s.rooms.map(r => {
+        if (r.id === fromRoomId) return { ...r, tenants: [] };
+        if (r.id === target.id) return { ...r, tenants: movingTenants };
+        return r;
+      }),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `📦 Penghuni dipindahkan dari Lt.${source.floor} ke kamar kosong Lt.${target.floor}.`,
+          type: 'info',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+    return true;
+  },
+
+  // ── Build, Marketing & Finance ────────────────────────────────
+  buyLandParcel: (parcelId) => {
+    const state = get();
+    const parcel = state.landParcels.find(p => p.id === parcelId);
+    if (!parcel || parcel.owned || state.cash < parcel.purchasePrice) return false;
+
+    set(s => ({
+      cash: s.cash - parcel.purchasePrice,
+      landParcels: s.landParcels.map(p =>
+        p.id === parcelId ? { ...p, owned: true } : p,
+      ),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `🗺️ Membeli ${LAND_CATALOG[parcelId].label} (-Rp ${parcel.purchasePrice.toLocaleString('id-ID')})`,
+          type: 'expense',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+    return true;
+  },
+
+  buildRoom: (floor, type) => {
+    const state = get();
+    if (floor < 1 || floor > 5) return false;
+    const cost = ROOM_CATALOG[type].buildCost;
+    if (state.cash < cost) return false;
+
+    const newRoom: Room = {
+      id: `room-${uid()}`,
+      floor,
+      type,
+      condition: 100,
+      customRentMultiplier: 1.0,
+      furniture: makeDefaultFurniture(),
+      tenants: [],
+      buildCost: cost,
+    };
+
+    set(s => ({
+      cash: s.cash - cost,
+      rooms: [...s.rooms, newRoom],
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `🏗️ Membangun kamar ${ROOM_CATALOG[type].label} di Lantai ${floor} (-Rp ${cost.toLocaleString('id-ID')})`,
+          type: 'expense',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+    return true;
+  },
+
+  buildFacility: (facilityId) => {
+    const state = get();
+    const fac = state.facilities.find(f => f.id === facilityId);
+    if (!fac || fac.built || state.cash < fac.buildCost) return false;
+    if (fac.requiresLand) {
+      const hasLand = state.landParcels.some(p => p.id === fac.requiresLand && p.owned);
+      if (!hasLand) return false;
+    }
+
+    set(s => ({
+      cash: s.cash - fac.buildCost,
+      facilities: s.facilities.map(f =>
+        f.id === facilityId ? { ...f, built: true } : f,
+      ),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `🏢 Membangun ${FACILITY_CATALOG[facilityId].label} (-Rp ${fac.buildCost.toLocaleString('id-ID')})`,
+          type: 'expense',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+    return true;
+  },
+
+  buildOrnament: (ornamentId) => {
+    const state = get();
+    const orn = state.ornaments.find(o => o.id === ornamentId);
+    if (!orn || orn.built || state.cash < orn.buildCost) return false;
+
+    set(s => ({
+      cash: s.cash - orn.buildCost,
+      reputation: Math.min(100, s.reputation + orn.reputationBonus),
+      ornaments: s.ornaments.map(o =>
+        o.id === ornamentId ? { ...o, built: true } : o,
+      ),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `✨ Memasang ${ORNAMENT_CATALOG[ornamentId].label} (Reputasi +${orn.reputationBonus}, -Rp ${orn.buildCost.toLocaleString('id-ID')})`,
+          type: 'expense',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+    return true;
+  },
+
+  activateAd: (adId) => {
+    const state = get();
+    const adInfo = AD_CHANNELS[adId];
+    if (!adInfo || state.cash < adInfo.cost) return false;
+
+    const existing = state.activeAds.find(a => a.id === adId);
+    const updatedAds = existing
+      ? state.activeAds.map(a =>
+          a.id === adId ? { ...a, daysRemaining: a.daysRemaining + adInfo.durationDays } : a,
+        )
+      : [...state.activeAds, { id: adId, daysRemaining: adInfo.durationDays }];
+
+    const extraApplicants =
+      state.tenantQueue.length < 6 ? [makeApplicant(state.reputation)] : [];
+
+    set(s => ({
+      cash: s.cash - adInfo.cost,
+      activeAds: updatedAds,
+      tenantQueue: [...s.tenantQueue, ...extraApplicants],
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `📣 Mengaktifkan iklan ${adInfo.label} (${adInfo.durationDays} hari, -Rp ${adInfo.cost.toLocaleString('id-ID')})`,
+          type: 'expense',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+    return true;
+  },
+
+  assignApplicantToRoom: (applicantId, roomId) => {
+    const state = get();
+    const applicant = state.tenantQueue.find(a => a.id === applicantId);
+    const room = state.rooms.find(r => r.id === roomId);
+    if (!applicant || !room || room.tenants.length > 0) return false;
+
+    set(s => ({
+      tenantQueue: s.tenantQueue.filter(a => a.id !== applicantId),
+      rooms: s.rooms.map(r =>
+        r.id === roomId
+          ? {
+              ...r,
+              tenants: [
+                {
+                  id: `ten-${uid()}`,
+                  name: applicant.name,
+                  satisfaction: 75,
+                  isCouple: applicant.isCouple,
+                },
+              ],
+            }
+          : r,
+      ),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `🔑 ${applicant.name} resmi masuk ke kamar ${ROOM_CATALOG[room.type].label} Lt.${room.floor}.`,
+          type: 'income',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+    return true;
+  },
+
+  takeLoan: (principal, months) => {
+    if (principal <= 0 || months <= 0) return false;
+    const totalPayable = Math.round(principal * (1 + 0.01 * months));
+    const monthlyPayment = Math.round(totalPayable / months);
+
+    set(s => ({
+      cash: s.cash + principal,
+      loans: [
+        ...s.loans,
+        {
+          id: `loan-${uid()}`,
+          principal,
+          remainingBalance: totalPayable,
+          monthlyPayment,
+          monthsRemaining: months,
+        },
+      ],
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `🏦 Pinjaman cair +Rp ${principal.toLocaleString('id-ID')} (${months}x cicilan Rp ${monthlyPayment.toLocaleString('id-ID')}/bln)`,
+          type: 'income',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+    return true;
+  },
+
+  repayLoan: (loanId) => {
+    const state = get();
+    const loan = state.loans.find(l => l.id === loanId);
+    if (!loan || state.cash < loan.remainingBalance) return false;
+
+    set(s => ({
+      cash: s.cash - loan.remainingBalance,
+      loans: s.loans.filter(l => l.id !== loanId),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `✅ Pinjaman dilunasi (-Rp ${loan.remainingBalance.toLocaleString('id-ID')})`,
+          type: 'expense',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+    return true;
+  },
+
+  // ── Investments ───────────────────────────────────────────────
+  buyInvestment: (id, units) => {
+    if (units <= 0) return false;
+    const state = get();
+    const inv = state.investments.find(i => i.id === id);
+    const cat = INVESTMENT_CATALOG.find(c => c.id === id);
+    if (!inv || !cat) return false;
+
+    const subtotal = units * inv.currentPrice;
+    const fee = Math.round(subtotal * cat.buyFeeRate);
+    const totalCost = subtotal + fee;
+    if (state.cash < totalCost) return false;
+
+    set(s => ({
+      cash: s.cash - totalCost,
+      investments: s.investments.map(i =>
+        i.id === id ? { ...i, unitsOwned: i.unitsOwned + units } : i,
+      ),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `📈 Beli ${units.toLocaleString('id-ID')} unit ${cat.label} (-Rp ${totalCost.toLocaleString('id-ID')})`,
+          type: 'expense',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+    return true;
+  },
+
+  sellInvestment: (id, units) => {
+    if (units <= 0) return false;
+    const state = get();
+    const inv = state.investments.find(i => i.id === id);
+    const cat = INVESTMENT_CATALOG.find(c => c.id === id);
+    if (!inv || !cat || inv.unitsOwned < units) return false;
+
+    const proceeds = Math.round(units * inv.currentPrice);
+    set(s => ({
+      cash: s.cash + proceeds,
+      investments: s.investments.map(i =>
+        i.id === id ? { ...i, unitsOwned: i.unitsOwned - units } : i,
+      ),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `💰 Jual ${units.toLocaleString('id-ID')} unit ${cat.label} (+Rp ${proceeds.toLocaleString('id-ID')})`,
+          type: 'income',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+    return true;
+  },
+
+  // ── Dev / Admin ───────────────────────────────────────────────
+  devInjectCash: (amount) => {
+    if (!Number.isFinite(amount) || amount === 0) return;
+    set(s => ({
+      cash: s.cash + amount,
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `🛠️ [DEV] Suntik kas ${amount >= 0 ? '+' : ''}Rp ${amount.toLocaleString('id-ID')}`,
+          type: 'info',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+  },
+
+  devSkipDays: (days) => {
+    if (days <= 0) return;
+    let current = { ...get() } as GameState;
+    for (let i = 0; i < days; i++) {
+      current.totalGameDays += 1;
+      current.currentDay += 1;
+      if (current.totalGameDays > 0 && current.totalGameDays % 30 === 0) {
+        current = performMonthClose(current);
+        current.currentMonth += 1;
+        current.currentDay = 1;
+      }
+      current.investments = current.investments.map(inv => {
+        const cat = INVESTMENT_CATALOG.find(c => c.id === inv.id);
+        if (!cat) return inv;
+        const change = cat.drift + cat.volatility * (Math.random() * 2 - 1);
+        const newPrice = Math.max(1, Math.round(inv.currentPrice * (1 + change)));
+        return { ...inv, currentPrice: newPrice, history: [...inv.history.slice(1), newPrice] };
+      });
+    }
+    set({ ...current, lastTickTimestamp: Date.now() } as Partial<GameStore>);
+  },
+
+  devJumpToMonthEnd: () => {
+    const state = get();
+    const daysLeft = 30 - (state.totalGameDays % 30);
+    get().devSkipDays(daysLeft);
+  },
+
+  devMaxAllRoomsAndFacilities: () => {
+    set(s => ({
+      rooms: s.rooms.map(r => ({
+        ...r,
+        condition: 100,
+        furniture: r.furniture.map(f => ({ ...f, level: 7 })),
+      })),
+      landParcels: s.landParcels.map(p => ({ ...p, owned: true })),
+      facilities: s.facilities.map(f => ({ ...f, built: true })),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: '🛠️ [DEV] Semua furnitur kamar Lv.7 & seluruh fasilitas selesai dibangun.',
+          type: 'info',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+  },
+
+  devTriggerViral: () => {
+    set(s => ({
+      reputation: Math.min(100, s.reputation + 15),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: '🔥 [DEV] Status Kos Viral aktif! Reputasi +15.',
+          type: 'event',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+  },
+
+  devShiftMarketPrices: (pctDelta) => {
+    set(s => ({
+      investments: s.investments.map(inv => {
+        const newPrice = Math.max(1, Math.round(inv.currentPrice * (1 + pctDelta)));
+        return {
+          ...inv,
+          currentPrice: newPrice,
+          history: [...inv.history.slice(1), newPrice],
+        };
+      }),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `📊 [DEV] Harga pasar investasi digeser ${pctDelta >= 0 ? '+' : ''}${Math.round(pctDelta * 100)}%.`,
+          type: 'info',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+  },
 
   // ── Log ───────────────────────────────────────────────────────
   addLog: (message, type) => set(s => ({

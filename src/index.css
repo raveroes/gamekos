@@ -1,1 +1,33 @@
 @import "tailwindcss";
+
+@keyframes float-up-fade {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.94);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.96);
+  }
+}
+
+.animate-float-up-fade {
+  animation: float-up-fade 1.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes chibiBob {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.animate-chibi-bob {
+  animation: chibiBob 1.8s ease-in-out infinite;
+}

@@ -1,5 +1,5 @@
 // ─── GameKos – Cloud Sync Hook ─────────────────────────────────────
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, useState } from 'react';
 import { useGameStore } from '../store/useGameStore';
 import { saveToCloud, loadCloudSave, getServerTime } from '../lib/supabase';
 import { migrateSaveState } from '../types/game';
@@ -12,21 +12,23 @@ export function useCloudSync(userId: string | null) {
   const processOfflineCatchUp = useGameStore(s => s.processOfflineCatchUp);
   const saveTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastSaveRef = useRef<string>('');
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
 
   // ── Save function (debounced by hash) ──────────────────────────
-  const doSave = useCallback(async () => {
+  const doSave = useCallback(async (force = false) => {
     if (!userId) return;
     const state = getState().getSerializableState();
     const hash = JSON.stringify(state);
-    if (hash === lastSaveRef.current) return; // skip if unchanged
+    if (!force && hash === lastSaveRef.current) return; // skip if unchanged
     lastSaveRef.current = hash;
     await saveToCloud(userId, state);
+    setLastSyncedAt(Date.now());
     console.log('[GameKos] Auto-saved to cloud');
   }, [userId, getState]);
 
   // ── Force save (for big transactions) ──────────────────────────
   const forceSave = useCallback(() => {
-    doSave();
+    void doSave(true);
   }, [doSave]);
 
   // ── Initial load + offline catch-up ────────────────────────────
@@ -75,5 +77,5 @@ export function useCloudSync(userId: string | null) {
     return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, [userId, doSave]);
 
-  return { forceSave };
+  return { forceSave, lastSyncedAt };
 }

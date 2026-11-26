@@ -11,6 +11,20 @@ export type OrnamentId = 'papanNeon' | 'tamanVertikal' | 'gazebo' | 'airMancur';
 export type LandParcelId = 'utama' | 'samping' | 'belakang';
 export type InvestmentId = 'deposito' | 'reksadana' | 'emas' | 'kavling' | 'saham' | 'kripto';
 export type TimeSpeed = 0 | 1 | 2 | 5;
+export type AdChannelId = 'brosur' | 'spanduk' | 'aplikasi' | 'sosmed';
+
+export interface ActiveAd {
+  id: AdChannelId;
+  daysRemaining: number;
+}
+
+export interface TenantApplicant {
+  id: string;
+  name: string;
+  isCouple: boolean;
+  budget: number;
+  preferredType: RoomType;
+}
 
 // ── Land ────────────────────────────────────────────────────────────
 export interface LandParcel {
@@ -174,6 +188,10 @@ export interface GameState {
   // ── Monthly Report ─────────────────────────────────────────────
   lastMonthSummary: MonthlySummary | null;
 
+  // ── Marketing & Tenant Queue ──────────────────────────────────
+  activeAds: ActiveAd[];
+  tenantQueue: TenantApplicant[];
+
   // ── Settings ───────────────────────────────────────────────────
   settings: GameSettings;
 }
@@ -200,6 +218,9 @@ export function migrateSaveState(raw: Record<string, unknown>): GameState {
     if (!data.landParcels) data.landParcels = [];
     if (!data.ornaments) data.ornaments = [];
   }
+
+  if (!data.activeAds) data.activeAds = [];
+  if (!data.tenantQueue) data.tenantQueue = [];
 
   // Add future `if (version < 2) { … }` blocks here.
 

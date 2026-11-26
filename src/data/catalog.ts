@@ -247,3 +247,19 @@ export const TIME_SPEED_MS: Record<number, number> = {
   2: 10_000,
   5: 4_000,
 };
+
+// ══════════════════════════════════════════════════════════════════════
+//  AD CHANNELS (MARKETING)
+// ══════════════════════════════════════════════════════════════════════
+export const AD_CHANNELS: Record<import('../types/game').AdChannelId, {
+  label: string;
+  cost: number;
+  durationDays: number;
+  arrivalChancePerDay: number;
+  description: string;
+}> = {
+  brosur:   { label: 'Brosur',       cost: 250_000,   durationDays: 10, arrivalChancePerDay: 0.20, description: 'Sebar brosur di sekitar kampus & perkantoran.' },
+  spanduk:  { label: 'Spanduk',      cost: 600_000,   durationDays: 15, arrivalChancePerDay: 0.35, description: 'Pasang spanduk strategis di jalan utama.' },
+  aplikasi: { label: 'Aplikasi Kos', cost: 1_200_000, durationDays: 20, arrivalChancePerDay: 0.55, description: 'Promosi unggulan di aplikasi pencari kos.' },
+  sosmed:   { label: 'Sosmed',       cost: 2_000_000, durationDays: 30, arrivalChancePerDay: 0.80, description: 'Iklan video viral di media sosial.' },
+};
