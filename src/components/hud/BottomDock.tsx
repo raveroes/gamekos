@@ -6,6 +6,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { playClickSound } from '../../lib/sound';
 
 export type DrawerId =
   | 'bangun'
@@ -51,7 +52,10 @@ export function BottomDock({ activeDrawer, onSelectDrawer }: BottomDockProps) {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => onSelectDrawer(isActive ? null : item.id)}
+                onClick={() => {
+                  playClickSound();
+                  onSelectDrawer(isActive ? null : item.id);
+                }}
                 aria-pressed={isActive}
                 aria-label={item.label}
                 className={`min-h-[52px] flex flex-col items-center justify-center gap-1 rounded-xl border-[1.5px] px-1 py-1.5 transition-all select-none cursor-pointer active:translate-y-0.5 ${

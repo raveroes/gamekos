@@ -15,8 +15,8 @@ import {
   Wallet,
   Zap,
 } from 'lucide-react';
-import { BASE_MONTHLY_OPEX } from '../../data/catalog';
-import { useGameStore } from '../../store/useGameStore';
+import { BASE_MONTHLY_OPEX, BUSINESS_CATALOG } from '../../data/catalog';
+import { computeOwnerLevel, useGameStore } from '../../store/useGameStore';
 import type { TimeSpeed } from '../../types/game';
 
 export interface TopHudProps {
@@ -56,16 +56,6 @@ function formatRupiahCompact(value: number): string {
   return `${sign}Rp ${Math.round(abs).toLocaleString('id-ID')}`;
 }
 
-/** Hitung level pemilik kos berdasarkan progres kamar, fasilitas, dan reputasi. */
-function computeOwnerLevel(
-  roomCount: number,
-  builtFacilityCount: number,
-  reputation: number,
-): number {
-  const score = roomCount * 2 + builtFacilityCount * 3 + Math.floor(reputation / 20);
-  return Math.max(1, Math.floor(score / 4));
-}
-
 export function TopHud({
   kosName = 'Kos Nusantara',
   isCloudSynced = false,
@@ -80,6 +70,8 @@ export function TopHud({
   const timeSpeed = useGameStore(s => s.timeSpeed);
   const rooms = useGameStore(s => s.rooms);
   const facilities = useGameStore(s => s.facilities);
+  const landParcels = useGameStore(s => s.landParcels);
+  const specialBuildings = useGameStore(s => s.specialBuildings);
   const ornaments = useGameStore(s => s.ornaments);
   const investments = useGameStore(s => s.investments);
   const loans = useGameStore(s => s.loans);
@@ -115,6 +107,18 @@ export function TopHud({
   const totalPropertyAsset =
     rooms.reduce((sum, r) => sum + r.buildCost, 0) +
     builtFacilities.reduce((sum, f) => sum + f.buildCost, 0) +
+    landParcels
+      .filter(p => p.owned)
+      .reduce(
+        (sum, p) =>
+          sum +
+          p.purchasePrice +
+          (p.builtBusiness ? BUSINESS_CATALOG[p.builtBusiness].buildCost : 0),
+        0,
+      ) +
+    specialBuildings
+      .filter(sb => sb.built)
+      .reduce((sum, sb) => sum + sb.buildCost, 0) +
     ornaments.filter(o => o.built).reduce((sum, o) => sum + o.assetValue, 0);
 
   const totalInvestmentValue = investments.reduce(
@@ -123,9 +127,17 @@ export function TopHud({
   );
   const netWorth = cash + totalPropertyAsset + totalInvestmentValue;
 
+  const businessUpkeep = landParcels
+    .filter(p => p.owned && p.builtBusiness !== null)
+    .reduce(
+      (sum, p) => sum + (p.builtBusiness ? BUSINESS_CATALOG[p.builtBusiness].monthlyUpkeep : 0),
+      0,
+    );
+
   const estimatedMonthlyBill =
     BASE_MONTHLY_OPEX +
     builtFacilities.reduce((sum, f) => sum + f.monthlyUpkeep, 0) +
+    businessUpkeep +
     loans.reduce((sum, loan) => sum + loan.monthlyPayment, 0);
 
   const clampedReputation = Math.max(0, Math.min(100, reputation));

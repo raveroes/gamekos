@@ -1,19 +1,33 @@
 // ─── GameKos – Zustand Store (Game Engine) ─────────────────────────
 import { create } from 'zustand';
 import type {
-  GameState, Room, RoomType, Furniture, FurnitureSlot, TimeSpeed,
+  GameState, Room, RoomType, BuildingId, Furniture, FurnitureSlot, TimeSpeed,
   LogEntry, MonthlySummary, InvestmentHolding, InvestmentId,
-  LandParcelId, FacilityId, OrnamentId, AdChannelId, TenantApplicant,
+  LandParcelId, BusinessId, FacilityId, OrnamentId, SpecialBuildingId,
+  AdChannelId, TenantApplicant,
 } from '../types/game';
 import { CURRENT_SCHEMA_VERSION, migrateSaveState } from '../types/game';
 import {
   ROOM_CATALOG, FURNITURE_CATALOG, FACILITY_CATALOG, LAND_CATALOG,
-  ORNAMENT_CATALOG, INVESTMENT_CATALOG, AD_CHANNELS,
+  BUSINESS_CATALOG, SPECIAL_BUILDING_CATALOG, ORNAMENT_CATALOG,
+  INVESTMENT_CATALOG, AD_CHANNELS,
+  MAX_ROOMS_PER_FLOOR, MAX_FLOORS_BY_BUILDING, BLOK_B_REQUIRED_BLOK_A_FLOOR,
+  getFloorUnlockSpec, GAZEBO_DAILY_TIP, OASIS_ESTETIK_BONUS_RATE,
   BASE_MONTHLY_OPEX, CONDITION_DECAY_PER_MONTH, ROOM_REPAIR_COST_PER_POINT,
   MAX_OFFLINE_MS, OFFLINE_MS_PER_DAY, EVENT_CHANCE_PER_DAY,
   RANDOM_EVENTS, TIME_SPEED_MS,
 } from '../data/catalog';
-import { calcActualRent } from '../lib/rent';
+import { calcActualRent, hasOasisEstetikSet } from '../lib/rent';
+import { playBuildSound, playCoinSound } from '../lib/sound';
+
+export function computeOwnerLevel(
+  roomCount: number,
+  builtFacilityCount: number,
+  reputation: number,
+): number {
+  const score = roomCount * 2 + builtFacilityCount * 3 + Math.floor(reputation / 20);
+  return Math.max(1, Math.floor(score / 4));
+}
 
 // ══════════════════════════════════════════════════════════════════════
 //  HELPERS
@@ -43,6 +57,7 @@ function makeFurnishedFurniture(): Furniture[] {
 function makeStarterRoom(index: number, furnished: boolean): Room {
   return {
     id: `room-start-${index}`,
+    buildingId: 'blok_a',
     floor: 1,
     type: 'reguler',
     condition: 100,
@@ -100,18 +115,22 @@ function createInitialState(): GameState {
     timeSpeed: 0, // start paused
     lastTickTimestamp: Date.now(),
 
-    landParcels: [
-      { id: 'utama', owned: true, purchasePrice: 0 },
-      { id: 'samping', owned: false, purchasePrice: 50_000_000 },
-      { id: 'belakang', owned: false, purchasePrice: 75_000_000 },
-    ],
+    unlockedFloors: { blok_a: 1, blok_b: 0 },
+    landParcels: (Object.entries(LAND_CATALOG) as [LandParcelId, { purchasePrice: number }][]).map(
+      ([id, cat]) => ({
+        id,
+        owned: false,
+        purchasePrice: cat.purchasePrice,
+        builtBusiness: null,
+      }),
+    ),
     rooms: [
       makeStarterRoom(0, true),   // furnished + 1 tenant
       makeStarterRoom(1, false),  // empty
       makeStarterRoom(2, false),  // empty
     ],
     facilities: Object.entries(FACILITY_CATALOG).map(([id, cat]) => ({
-      id: id as import('../types/game').FacilityId,
+      id: id as FacilityId,
       built: false,
       level: 1,
       buildCost: cat.buildCost,
@@ -120,11 +139,23 @@ function createInitialState(): GameState {
       facilityBonusRate: cat.facilityBonusRate,
       requiresLand: cat.requiresLand,
     })),
+    specialBuildings: (
+      Object.entries(SPECIAL_BUILDING_CATALOG) as [
+        SpecialBuildingId,
+        (typeof SPECIAL_BUILDING_CATALOG)[SpecialBuildingId],
+      ][]
+    ).map(([id, cat]) => ({
+      id,
+      built: false,
+      buildCost: cat.buildCost,
+      monthlyIncome: cat.monthlyIncome,
+      reputationBonus: cat.reputationBonus,
+    })),
     ornaments: [
-      { id: 'papanNeon' as const, built: false, buildCost: 3_000_000, reputationBonus: 3, assetValue: 3_000_000 },
-      { id: 'tamanVertikal' as const, built: false, buildCost: 5_000_000, reputationBonus: 5, assetValue: 5_000_000 },
-      { id: 'gazebo' as const, built: false, buildCost: 7_000_000, reputationBonus: 4, assetValue: 7_000_000 },
-      { id: 'airMancur' as const, built: false, buildCost: 10_000_000, reputationBonus: 6, assetValue: 10_000_000 },
+      { id: 'papanNeon' as const, built: false, buildCost: 3_000_000, reputationBonus: 5, assetValue: 3_000_000 },
+      { id: 'tamanVertikal' as const, built: false, buildCost: 5_000_000, reputationBonus: 6, assetValue: 5_000_000 },
+      { id: 'gazebo' as const, built: false, buildCost: 7_000_000, reputationBonus: 8, assetValue: 7_000_000 },
+      { id: 'airMancur' as const, built: false, buildCost: 10_000_000, reputationBonus: 10, assetValue: 10_000_000 },
     ],
     investments: makeDefaultInvestments(),
     loans: [],
@@ -179,8 +210,11 @@ interface GameActions {
 
   // ── Build, Marketing & Finance ────────────────────────────────
   buyLandParcel: (parcelId: LandParcelId) => boolean;
-  buildRoom: (floor: number, type: RoomType) => boolean;
+  buildBusinessOnParcel: (parcelId: LandParcelId, businessId: BusinessId) => boolean;
+  unlockFloor: (buildingId: BuildingId) => boolean;
+  buildRoom: (buildingId: BuildingId, floor: number, type: RoomType) => boolean;
   buildFacility: (facilityId: FacilityId) => boolean;
+  buildSpecialBuilding: (id: SpecialBuildingId) => boolean;
   buildOrnament: (ornamentId: OrnamentId) => boolean;
   activateAd: (adId: AdChannelId) => boolean;
   assignApplicantToRoom: (applicantId: string, roomId: string) => boolean;
@@ -270,12 +304,25 @@ export const useGameStore = create<GameStore>((set, get) => ({
         return { ...inv, currentPrice: newPrice, history };
       });
 
+      // ── Gazebo daily tip & Oasis Estetik set bonus ─────────
+      const hasGazebo = current.ornaments.some(o => o.id === 'gazebo' && o.built);
+      if (hasGazebo) {
+        const occupied = current.rooms.filter(r => r.tenants.length > 0).length;
+        if (occupied > 0) {
+          const ratio = Math.max(0.5, occupied / Math.max(1, current.rooms.length));
+          const oasisMult = hasOasisEstetikSet(current.ornaments) ? 1 + OASIS_ESTETIK_BONUS_RATE : 1;
+          current.cash += Math.round(GAZEBO_DAILY_TIP * ratio * oasisMult);
+        }
+      }
+
       // ── Marketing ads & applicant arrivals ─────────────────
       const ads = current.activeAds ?? [];
+      const hasNeon = current.ornaments.some(o => o.id === 'papanNeon' && o.built);
       if (ads.length > 0) {
         const totalChance = Math.min(
           0.95,
-          ads.reduce((sum, ad) => sum + (AD_CHANNELS[ad.id]?.arrivalChancePerDay ?? 0), 0),
+          ads.reduce((sum, ad) => sum + (AD_CHANNELS[ad.id]?.arrivalChancePerDay ?? 0), 0) +
+            (hasNeon ? 0.2 : 0),
         );
         if ((current.tenantQueue?.length ?? 0) < 6 && Math.random() < totalChance) {
           current.tenantQueue = [...(current.tenantQueue ?? []), makeApplicant(current.reputation)];
@@ -283,8 +330,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
         current.activeAds = ads
           .map(ad => ({ ...ad, daysRemaining: ad.daysRemaining - 1 }))
           .filter(ad => ad.daysRemaining > 0);
-      } else if ((current.tenantQueue?.length ?? 0) < 2 && Math.random() < 0.08 + current.reputation / 1000) {
-        current.tenantQueue = [...(current.tenantQueue ?? []), makeApplicant(current.reputation)];
+      } else {
+        const naturalChance = 0.08 + current.reputation / 1000 + (hasNeon ? 0.2 : 0);
+        if ((current.tenantQueue?.length ?? 0) < 3 && Math.random() < naturalChance) {
+          current.tenantQueue = [...(current.tenantQueue ?? []), makeApplicant(current.reputation)];
+        }
       }
     }
 
@@ -422,13 +472,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
     // Strip function keys — keep only GameState fields
     const {
       schemaVersion, cash, reputation, totalGameDays, currentDay, currentMonth,
-      timeSpeed, lastTickTimestamp, landParcels, rooms, facilities, ornaments,
+      timeSpeed, lastTickTimestamp, unlockedFloors, landParcels, rooms,
+      facilities, specialBuildings, ornaments,
       investments, loans, activeEvent, eventLog, lastMonthSummary,
       activeAds, tenantQueue, settings,
     } = s;
     return {
       schemaVersion, cash, reputation, totalGameDays, currentDay, currentMonth,
-      timeSpeed, lastTickTimestamp, landParcels, rooms, facilities, ornaments,
+      timeSpeed, lastTickTimestamp, unlockedFloors, landParcels, rooms,
+      facilities, specialBuildings, ornaments,
       investments, loans, activeEvent, eventLog, lastMonthSummary,
       activeAds, tenantQueue, settings,
     };
@@ -473,6 +525,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...s.eventLog.slice(0, 99),
       ],
     }));
+    playBuildSound();
     return true;
   },
 
@@ -509,6 +562,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...s.eventLog.slice(0, 99),
       ],
     }));
+    playBuildSound();
     return true;
   },
 
@@ -617,6 +671,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...s.eventLog.slice(0, 99),
       ],
     }));
+    playBuildSound();
     return true;
   },
 
@@ -640,17 +695,91 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...s.eventLog.slice(0, 99),
       ],
     }));
+    playBuildSound();
     return true;
   },
 
-  buildRoom: (floor, type) => {
+  buildBusinessOnParcel: (parcelId, businessId) => {
     const state = get();
-    if (floor < 1 || floor > 5) return false;
+    const parcel = state.landParcels.find(p => p.id === parcelId);
+    const biz = BUSINESS_CATALOG[businessId];
+    if (!parcel || !parcel.owned || parcel.builtBusiness !== null || !biz) return false;
+    if (state.cash < biz.buildCost) return false;
+
+    set(s => ({
+      cash: s.cash - biz.buildCost,
+      landParcels: s.landParcels.map(p =>
+        p.id === parcelId ? { ...p, builtBusiness: businessId } : p,
+      ),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `🏪 Membuka ${biz.label} di ${LAND_CATALOG[parcelId].label} (-Rp ${biz.buildCost.toLocaleString('id-ID')})`,
+          type: 'expense',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+    playBuildSound();
+    return true;
+  },
+
+  unlockFloor: (buildingId) => {
+    const state = get();
+    const currentUnlocked = state.unlockedFloors[buildingId] ?? 0;
+    const maxFloors = MAX_FLOORS_BY_BUILDING[buildingId];
+    if (currentUnlocked >= maxFloors) return false;
+
+    if (
+      buildingId === 'blok_b' &&
+      currentUnlocked === 0 &&
+      (state.unlockedFloors.blok_a ?? 1) < BLOK_B_REQUIRED_BLOK_A_FLOOR
+    ) {
+      return false;
+    }
+
+    const nextFloor = currentUnlocked + 1;
+    const spec = getFloorUnlockSpec(buildingId, nextFloor);
+    const ownerLevel = computeOwnerLevel(
+      state.rooms.length,
+      state.facilities.filter(f => f.built).length,
+      state.reputation,
+    );
+    if (ownerLevel < spec.requiredLevel || state.cash < spec.cost) return false;
+
+    const bLabel = buildingId === 'blok_a' ? 'Blok A' : 'Blok B';
+    set(s => ({
+      cash: s.cash - spec.cost,
+      unlockedFloors: { ...s.unlockedFloors, [buildingId]: nextFloor },
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `🏢 Membuka Lantai ${nextFloor} di ${bLabel} (-Rp ${spec.cost.toLocaleString('id-ID')})`,
+          type: 'expense',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+    playBuildSound();
+    return true;
+  },
+
+  buildRoom: (buildingId, floor, type) => {
+    const state = get();
+    const unlocked = state.unlockedFloors[buildingId] ?? 0;
+    if (floor < 1 || floor > unlocked) return false;
+
+    const roomsInFloor = state.rooms.filter(
+      r => r.buildingId === buildingId && r.floor === floor,
+    );
+    if (roomsInFloor.length >= MAX_ROOMS_PER_FLOOR) return false;
+
     const cost = ROOM_CATALOG[type].buildCost;
     if (state.cash < cost) return false;
 
     const newRoom: Room = {
       id: `room-${uid()}`,
+      buildingId,
       floor,
       type,
       condition: 100,
@@ -660,18 +789,55 @@ export const useGameStore = create<GameStore>((set, get) => ({
       buildCost: cost,
     };
 
+    const bLabel = buildingId === 'blok_a' ? 'Blok A' : 'Blok B';
     set(s => ({
       cash: s.cash - cost,
       rooms: [...s.rooms, newRoom],
       eventLog: [
         {
           day: s.totalGameDays,
-          message: `🏗️ Membangun kamar ${ROOM_CATALOG[type].label} di Lantai ${floor} (-Rp ${cost.toLocaleString('id-ID')})`,
+          message: `🏗️ Membangun kamar ${ROOM_CATALOG[type].label} di ${bLabel} Lt.${floor} (-Rp ${cost.toLocaleString('id-ID')})`,
           type: 'expense',
         },
         ...s.eventLog.slice(0, 99),
       ],
     }));
+    playBuildSound();
+    return true;
+  },
+
+  buildSpecialBuilding: (id) => {
+    const state = get();
+    const sb = state.specialBuildings.find(b => b.id === id);
+    const cat = SPECIAL_BUILDING_CATALOG[id];
+    if (!sb || sb.built || !cat || state.cash < sb.buildCost) return false;
+
+    const ownerLevel = computeOwnerLevel(
+      state.rooms.length,
+      state.facilities.filter(f => f.built).length,
+      state.reputation,
+    );
+    if (ownerLevel < cat.requiredLevel) return false;
+    if (cat.requiredBlokAFloor && (state.unlockedFloors.blok_a ?? 1) < cat.requiredBlokAFloor) {
+      return false;
+    }
+
+    set(s => ({
+      cash: s.cash - sb.buildCost,
+      reputation: Math.min(100, s.reputation + sb.reputationBonus),
+      specialBuildings: s.specialBuildings.map(b =>
+        b.id === id ? { ...b, built: true } : b,
+      ),
+      eventLog: [
+        {
+          day: s.totalGameDays,
+          message: `🏛️ Membangun ${cat.label} (+Reputasi ${sb.reputationBonus}, -Rp ${sb.buildCost.toLocaleString('id-ID')})`,
+          type: 'expense',
+        },
+        ...s.eventLog.slice(0, 99),
+      ],
+    }));
+    playBuildSound();
     return true;
   },
 
@@ -698,6 +864,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...s.eventLog.slice(0, 99),
       ],
     }));
+    playBuildSound();
     return true;
   },
 
@@ -721,6 +888,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...s.eventLog.slice(0, 99),
       ],
     }));
+    playBuildSound();
     return true;
   },
 
@@ -752,6 +920,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...s.eventLog.slice(0, 99),
       ],
     }));
+    playBuildSound();
     return true;
   },
 
@@ -787,6 +956,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...s.eventLog.slice(0, 99),
       ],
     }));
+    playBuildSound();
     return true;
   },
 
@@ -816,6 +986,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...s.eventLog.slice(0, 99),
       ],
     }));
+    playBuildSound();
     return true;
   },
 
@@ -836,6 +1007,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...s.eventLog.slice(0, 99),
       ],
     }));
+    playBuildSound();
     return true;
   },
 
@@ -866,6 +1038,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...s.eventLog.slice(0, 99),
       ],
     }));
+    playBuildSound();
     return true;
   },
 
@@ -891,6 +1064,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...s.eventLog.slice(0, 99),
       ],
     }));
+    playBuildSound();
     return true;
   },
 
@@ -1008,10 +1182,24 @@ function performMonthClose<T extends GameState>(state: T): T {
   // ── Income ───────────────────────────────────────────────────
   let totalIncome = 0;
   for (const room of state.rooms) {
-    totalIncome += calcActualRent(room, state.facilities, hasLift);
+    totalIncome += calcActualRent(
+      room,
+      state.facilities,
+      hasLift,
+      state.ornaments,
+      state.landParcels,
+    );
   }
   for (const fac of state.facilities) {
     if (fac.built) totalIncome += fac.monthlyIncome;
+  }
+  for (const parcel of state.landParcels) {
+    if (parcel.owned && parcel.builtBusiness) {
+      totalIncome += BUSINESS_CATALOG[parcel.builtBusiness].monthlyIncome;
+    }
+  }
+  for (const sb of state.specialBuildings ?? []) {
+    if (sb.built) totalIncome += sb.monthlyIncome;
   }
 
   // ── Expenses ─────────────────────────────────────────────────
@@ -1019,8 +1207,13 @@ function performMonthClose<T extends GameState>(state: T): T {
   for (const fac of state.facilities) {
     if (fac.built) totalExpenses += fac.monthlyUpkeep;
   }
+  for (const parcel of state.landParcels) {
+    if (parcel.owned && parcel.builtBusiness) {
+      totalExpenses += BUSINESS_CATALOG[parcel.builtBusiness].monthlyUpkeep;
+    }
+  }
   // Loan payments
-  let updatedLoans = state.loans.map(loan => {
+  const updatedLoans = state.loans.map(loan => {
     totalExpenses += loan.monthlyPayment;
     return {
       ...loan,
@@ -1029,10 +1222,14 @@ function performMonthClose<T extends GameState>(state: T): T {
     };
   }).filter(loan => loan.monthsRemaining > 0 && loan.remainingBalance > 0);
 
-  // ── Room condition decay ─────────────────────────────────────
+  // ── Room condition decay (-25% with Taman Vertikal) ──────────
+  const hasTamanVertikal = state.ornaments.some(o => o.id === 'tamanVertikal' && o.built);
+  const decayAmount = hasTamanVertikal
+    ? Math.max(1, Math.round(CONDITION_DECAY_PER_MONTH * 0.75))
+    : CONDITION_DECAY_PER_MONTH;
   const updatedRooms = state.rooms.map(room => ({
     ...room,
-    condition: Math.max(0, room.condition - CONDITION_DECAY_PER_MONTH),
+    condition: Math.max(0, room.condition - decayAmount),
   }));
 
   // ── Investment day1 reference reset ──────────────────────────
@@ -1053,6 +1250,10 @@ function performMonthClose<T extends GameState>(state: T): T {
     occupancyRate,
     reputation: state.reputation,
   };
+
+  if (netProfit > 0) {
+    playCoinSound();
+  }
 
   const logEntry: LogEntry = {
     day: state.totalGameDays,

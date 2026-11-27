@@ -99,6 +99,8 @@ export function RoomBottomSheet({
 }: RoomBottomSheetProps) {
   const rooms = useGameStore(s => s.rooms);
   const facilities = useGameStore(s => s.facilities);
+  const ornaments = useGameStore(s => s.ornaments);
+  const landParcels = useGameStore(s => s.landParcels);
   const cash = useGameStore(s => s.cash);
   const totalGameDays = useGameStore(s => s.totalGameDays);
 
@@ -141,7 +143,7 @@ export function RoomBottomSheet({
   const roomNumber = getRoomDisplayNumber(rooms, room);
   const roomCat = ROOM_CATALOG[room.type];
 
-  const actualRent = calcActualRent(room, facilities, hasLift);
+  const actualRent = calcActualRent(room, facilities, hasLift, ornaments, landParcels);
   const maxMarketRent = calcMaxMarketRent(room, hasLift);
 
   const isOccupied = room.tenants.length > 0;

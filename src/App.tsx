@@ -1,6 +1,6 @@
 // ─── GameKos – App.tsx (Auth + Main Game Screen) ────────────────────
 import { useState, useEffect, useCallback } from 'react';
-import { LogIn, UserPlus, CloudOff, Wrench } from 'lucide-react';
+import { LogIn, UserPlus, CloudOff, Wrench, Calendar, Palette, CreditCard, TrendingUp } from 'lucide-react';
 import { supabase, signIn, signUp, signOut } from './lib/supabase';
 import { useGameStore } from './store/useGameStore';
 import { useCloudSync } from './hooks/useCloudSync';
@@ -10,7 +10,7 @@ import { BottomDock, type DrawerId } from './components/hud/BottomDock';
 import { EventModal } from './components/hud/EventModal';
 import { PropertyCanvas } from './components/canvas/PropertyCanvas';
 import { RoomBottomSheet } from './components/drawers/RoomBottomSheet';
-import { BuildDrawer } from './components/drawers/BuildDrawer';
+import { BuildDrawer, type BuildTab } from './components/drawers/BuildDrawer';
 import { TenantsDrawer } from './components/drawers/TenantsDrawer';
 import { FinanceDrawer } from './components/drawers/FinanceDrawer';
 import { InvestDrawer } from './components/drawers/InvestDrawer';
@@ -31,6 +31,7 @@ export default function App() {
   // ── UI State ──────────────────────────────────────────────────
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<DrawerId | null>(null);
+  const [buildInitialTab, setBuildInitialTab] = useState<BuildTab>('gedung');
   const [showEventModal, setShowEventModal] = useState(false);
   const [showDevDrawer, setShowDevDrawer] = useState(false);
 
@@ -92,8 +93,18 @@ export default function App() {
     if (drawer !== null) {
       setSelectedRoomId(null);
       setShowDevDrawer(false);
+      if (drawer === 'bangun') {
+        setBuildInitialTab('gedung');
+      }
     }
     setActiveDrawer(drawer);
+  }, []);
+
+  const handleSelectParcel = useCallback(() => {
+    setSelectedRoomId(null);
+    setShowDevDrawer(false);
+    setBuildInitialTab('kavling');
+    setActiveDrawer('bangun');
   }, []);
 
   // ═══════════════════════════════════════════════════════════════
@@ -184,6 +195,7 @@ export default function App() {
         <PropertyCanvas
           selectedRoomId={selectedRoomId}
           onSelectRoom={handleSelectRoom}
+          onSelectParcel={handleSelectParcel}
         />
       </div>
 
@@ -195,6 +207,54 @@ export default function App() {
           onOpenEventLog={() => setShowEventModal(true)}
           onOpenActiveEvent={() => setShowEventModal(true)}
         />
+      </div>
+
+      {/* ── Floating Quick-Action Pills (z-20) ─────────────────── */}
+      <div className="absolute top-20 left-3 z-20 flex flex-col gap-2 pointer-events-auto">
+        <button
+          type="button"
+          onClick={() => setShowEventModal(true)}
+          className="w-11 h-11 bg-[#FAF7F2] border-2 border-[#E2D9C8] border-b-4 shadow-md rounded-2xl flex items-center justify-center text-amber-800 hover:bg-amber-50 active:translate-y-0.5 transition cursor-pointer"
+          title="Event"
+          aria-label="Event"
+        >
+          <Calendar className="w-5 h-5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedRoomId(null);
+            setShowDevDrawer(false);
+            setBuildInitialTab('ornamen');
+            setActiveDrawer('bangun');
+          }}
+          className="w-11 h-11 bg-[#FAF7F2] border-2 border-[#E2D9C8] border-b-4 shadow-md rounded-2xl flex items-center justify-center text-amber-800 hover:bg-amber-50 active:translate-y-0.5 transition cursor-pointer"
+          title="Hias Kos"
+          aria-label="Hias Kos"
+        >
+          <Palette className="w-5 h-5" />
+        </button>
+      </div>
+
+      <div className="absolute top-20 right-3 z-20 flex flex-col gap-2 pointer-events-auto">
+        <button
+          type="button"
+          onClick={() => handleSelectDrawer('keuangan')}
+          className="w-11 h-11 bg-[#FAF7F2] border-2 border-[#E2D9C8] border-b-4 shadow-md rounded-2xl flex items-center justify-center text-amber-800 hover:bg-amber-50 active:translate-y-0.5 transition cursor-pointer"
+          title="Pinjaman"
+          aria-label="Pinjaman"
+        >
+          <CreditCard className="w-5 h-5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => handleSelectDrawer('investasi')}
+          className="w-11 h-11 bg-[#FAF7F2] border-2 border-[#E2D9C8] border-b-4 shadow-md rounded-2xl flex items-center justify-center text-amber-800 hover:bg-amber-50 active:translate-y-0.5 transition cursor-pointer"
+          title="Investasi"
+          aria-label="Investasi"
+        >
+          <TrendingUp className="w-5 h-5" />
+        </button>
       </div>
 
       {/* ── Tombol Melayang DEV (hanya saat devModeEnabled) ─────── */}
@@ -231,7 +291,10 @@ export default function App() {
 
       {/* ── 5 Menu Drawers ──────────────────────────────────────── */}
       {activeDrawer === 'bangun' && (
-        <BuildDrawer onClose={() => setActiveDrawer(null)} />
+        <BuildDrawer
+          initialTab={buildInitialTab}
+          onClose={() => setActiveDrawer(null)}
+        />
       )}
       {activeDrawer === 'penghuni' && (
         <TenantsDrawer onClose={() => setActiveDrawer(null)} />

@@ -31,3 +31,77 @@
 .animate-chibi-bob {
   animation: chibiBob 1.8s ease-in-out infinite;
 }
+
+@keyframes driveIsoU {
+  0% {
+    transform: translate(-180px, -90px);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(220px, 110px);
+    opacity: 0;
+  }
+}
+
+@keyframes driveIsoV {
+  0% {
+    transform: translate(180px, -90px);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-200px, 100px);
+    opacity: 0;
+  }
+}
+
+.animate-drive-u {
+  animation: driveIsoU 9s linear infinite;
+}
+
+.animate-drive-v {
+  animation: driveIsoV 11s linear infinite;
+}
+
+@keyframes walkPatrol {
+  0%, 100% {
+    transform: translate(0px, 0px);
+  }
+  50% {
+    transform: translate(48px, 24px);
+  }
+}
+
+.animate-walk-patrol {
+  animation: walkPatrol 8s ease-in-out infinite;
+}
+
+@keyframes speechBubblePop {
+  0%, 15% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.9);
+  }
+  25%, 70% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+  85%, 100% {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.92);
+  }
+}
+
+.animate-speech-bubble {
+  animation: speechBubblePop 7s ease-in-out infinite;
+}

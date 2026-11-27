@@ -31,6 +31,7 @@ export function SettingsDrawer({
 }: SettingsDrawerProps) {
   const settings = useGameStore(s => s.settings);
   const toggleDevMode = useGameStore(s => s.toggleDevMode);
+  const toggleSound = useGameStore(s => s.toggleSound);
   const resetGame = useGameStore(s => s.resetGame);
 
   const [confirmReset, setConfirmReset] = useState(false);
@@ -118,6 +119,32 @@ export function SettingsDrawer({
               </button>
             )}
           </div>
+        </div>
+
+        {/* Saklar Efek Suara */}
+        <div className="bg-[#FAF7F2] border-[1.5px] border-[#E2D9C8] border-b-4 rounded-2xl p-3 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-extrabold">Efek Suara (Web Audio)</div>
+            <div className="text-[10px] text-slate-500">
+              Suara koin, bangun properti, dan klik tombol
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.soundEnabled}
+            onClick={toggleSound}
+            className={`w-12 h-7 rounded-full p-1 transition cursor-pointer ${
+              settings.soundEnabled ? 'bg-[#10B981]' : 'bg-slate-300'
+            }`}
+          >
+            <span
+              className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                settings.soundEnabled ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
         </div>
 
         {/* Saklar Dev / Admin Mode */}
